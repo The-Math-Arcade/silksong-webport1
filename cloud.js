@@ -37,7 +37,7 @@
   var timer = null, pushTimes = [], selfWrite = false;
   // merged: this page holds the cloud saves, so its local set may replace them. late: the game started
   // before the pull finished; Unity will overwrite IndexedDB, so this page neither merges nor pushes.
-  var merged = false, late = false;
+  var merged = false, late = false, replacing = false;
 
   // ---------- save folder ----------
   // MD5 (RFC 1321) of a UTF-8 string, as hex: Unity names the save folder with it.
@@ -156,6 +156,70 @@
     return out;
   }
   function time(v) { return v instanceof Date ? v.getTime() : Number(v) || 0; }
+  function makeBackup() {
+    return readLocal().then(function (all) {
+      var files = {};
+      Object.keys(all).forEach(function (k) {
+        if (!mine(k)) return;
+        var f = all[k];
+        files[toCloud(k)] = { t: time(f.timestamp), m: f.mode, d: toB64(f.contents || new Uint8Array(0)) };
+      });
+      if (!Object.keys(files).length) throw new Error("No saves found in this build");
+      return { format: "hks-silksong-save", version: 1, exportedAt: new Date().toISOString(), files: files };
+    });
+  }
+  function parseBackup(text) {
+    var backup;
+    try { backup = JSON.parse(text); }
+    catch (e) { throw new Error("That file is not valid JSON"); }
+    if (!backup || backup.format !== "hks-silksong-save" || backup.version !== 1 ||
+        !backup.files || typeof backup.files !== "object" || Array.isArray(backup.files)) {
+      throw new Error("This is not a supported save backup");
+    }
+    var entries = {}, files = {}, now = Date.now(), root = "/idbfs/*";
+    Object.keys(backup.files).forEach(function (k) {
+      var f = backup.files[k], suffix;
+      if (k !== root && k.indexOf(root + "/") !== 0) throw new Error("Backup contains an invalid save path");
+      suffix = k.slice(root.length);
+      if (/[\u0000-\u001f\\]/.test(suffix) ||
+          (suffix && suffix.slice(1).split("/").some(function (part) { return !part || part === "." || part === ".."; }))) {
+        throw new Error("Backup contains an invalid save path");
+      }
+      if (!f || typeof f.m !== "number" || !Number.isFinite(f.m) ||
+          typeof f.t !== "number" || !Number.isFinite(f.t) ||
+          typeof f.d !== "string" ||
+          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(f.d)) {
+        throw new Error("Backup contains an invalid save file");
+      }
+      var contents;
+      try { contents = fromB64(f.d); }
+      catch (e) { throw new Error("Backup contains invalid save data"); }
+      entries[HOME + suffix] = { timestamp: new Date(now), mode: Number(f.m), contents: contents };
+      files[k] = { t: now, m: Number(f.m), d: f.d };
+    });
+    if (!Object.keys(files).length || !Object.prototype.hasOwnProperty.call(files, root)) {
+      throw new Error("Backup is empty or missing its save folder");
+    }
+    return { entries: entries, files: files };
+  }
+  function replaceLocal(entries) {
+    return readLocal().then(function (all) {
+      return deleteLocal(Object.keys(all).filter(function (k) { return FOLDER.test(k); }));
+    }).then(function () { return writeLocal(entries); });
+  }
+  function replaceCloud(files) {
+    return getCloud().then(function (cloud) {
+      var attempts = 0;
+      function attempt(sha) {
+        attempts++;
+        return upload(files, sha).then(function (res) { return res._sha || null; }, function (e) {
+          if (e.status !== 409 || attempts >= 4) throw e;
+          return getCloud().then(function (current) { return attempt(current.sha); });
+        });
+      }
+      return attempt(cloud.sha);
+    });
+  }
   function signature(files) {
     return Object.keys(files).sort().map(function (k) {
       var f = files[k];
@@ -302,6 +366,7 @@
   };
 
   function push(beacon) {
+    if (replacing) return Promise.resolve();
     // An upload is running: it is still the one to wait for; the change goes out right after it.
     if (pushing) { again = true; return inflight; }
     inflight = pushImpl(beacon);
@@ -386,7 +451,7 @@
 
   // Upload right after a change (one upload at a time; a change during an upload goes out right after).
   function schedule() {
-    if (!user) return;
+    if (!user || replacing) return;
     clearTimeout(timer);
     var now = Date.now();
     pushTimes = pushTimes.filter(function (t) { return now - t < 3600000; });
@@ -420,6 +485,7 @@
     "#hks-login .row{display:flex;align-items:center;gap:6px}" +
     "#hks-login .glass{background:rgba(0,0,0,.6);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}" +
     "#hks-login button{all:unset;box-sizing:border-box;cursor:pointer;padding:9px 13px;letter-spacing:.06em;color:#eee}" +
+    "#hks-login button:disabled{opacity:.55;cursor:default}" +
     "#hks-login .row button,#hks-login .status{border-radius:999px}" +
     "#hks-login .row button:hover{background:rgba(40,40,40,.8)}" +
     "#hks-login .status{padding:9px 12px;color:#ccc}" +
@@ -434,21 +500,104 @@
 
   var box = document.createElement("div");
   box.id = "hks-login";
-  box.hidden = true;
+  box.hidden = !isBuild;
   box.innerHTML =
-    '<div class="row"><span class="status glass" hidden></span><button class="glass" type="button">LOGIN</button></div>' +
+    '<div class="row"><span class="status glass" hidden></span>' +
+    (isBuild ? '<button class="save glass" type="button" title="Download a save backup">SAVE</button>' +
+      '<button class="import glass" type="button" title="Import and replace saves">IMPORT</button>' : '') +
+    '<button class="login glass" type="button" hidden>LOGIN</button></div>' +
     '<form class="glass" hidden autocomplete="on">' +
     '<input name="username" placeholder="Username" autocomplete="username" required>' +
     '<input name="password" type="password" placeholder="Password" autocomplete="current-password" required>' +
     '<button type="submit">LOGIN</button><span class="err"></span></form>';
-  var btn = box.querySelector(".row button"), statusEl = box.querySelector(".status");
+  var btn = box.querySelector(".login"), saveBtn = box.querySelector(".save"), importBtn = box.querySelector(".import");
+  var statusEl = box.querySelector(".status");
   var form = box.querySelector("form"), err = box.querySelector(".err");
+  var fileInput = document.createElement("input");
+  fileInput.type = "file";
+  fileInput.accept = ".json,application/json";
+  fileInput.hidden = true;
+  if (isBuild) box.appendChild(fileInput);
 
   function status(text) { statusEl.textContent = text || ""; statusEl.hidden = !text; }
   function render() {
     btn.textContent = user ? "LOGOUT" : "LOGIN";
     btn.title = user ? "Logged in as " + user : "";
     if (user) form.hidden = true;
+  }
+
+  if (isBuild) {
+    saveBtn.addEventListener("click", function () {
+      saveBtn.disabled = true;
+      status("Preparing save backup…");
+      Promise.resolve(ready).then(makeBackup).then(function (backup) {
+        var blob = new Blob([JSON.stringify(backup)], { type: "application/json" });
+        var url = URL.createObjectURL(blob), link = document.createElement("a");
+        link.href = url;
+        link.download = "silksong-save-" + new Date().toISOString().slice(0, 10) + ".json";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        status("Save backup downloaded");
+      }).catch(function (e) {
+        status("Save download failed: " + e.message);
+        console.warn("[cloud]", e);
+      }).then(function () { saveBtn.disabled = false; });
+    });
+
+    importBtn.addEventListener("click", function () {
+      fileInput.value = "";
+      fileInput.click();
+    });
+
+    fileInput.addEventListener("change", function () {
+      var file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onerror = function () { status("Import failed: could not read the selected file"); };
+      reader.onload = function () {
+        var imported;
+        try { imported = parseBackup(String(reader.result)); }
+        catch (e) { status("Import failed: " + e.message); return; }
+        if (!confirm("Replace the current saves with this backup? Current progress will be overwritten. " +
+            (user ? "Your cloud save will also be replaced." : "Only this browser will be updated; log in to update cloud saves."))) return;
+        if (replacing) return;
+        replacing = true;
+        saveBtn.disabled = true;
+        importBtn.disabled = true;
+        clearTimeout(timer);
+        status("Importing save backup…");
+        var cloudReplaced = false;
+        Promise.resolve(ready).then(function () { return inflight; }).then(function () {
+          return user ? replaceCloud(imported.files) : null;
+        }).then(function (sha) {
+          if (user) {
+            cloudReplaced = true;
+            baseSha = sha;
+            known = imported.files;
+            seen = timesOf(imported.files);
+          }
+          return replaceLocal(imported.entries);
+        }).then(function () {
+          status(user ? "Backup imported. Reloading…" : "Backup imported locally. Reloading…");
+          setTimeout(function () { location.reload(); }, 100);
+        }).catch(function (e) {
+          if (cloudReplaced) {
+            status("Cloud backup imported; reloading to load it…");
+            setTimeout(function () { location.reload(); }, 100);
+            console.warn("[cloud]", e);
+            return;
+          }
+          replacing = false;
+          saveBtn.disabled = false;
+          importBtn.disabled = false;
+          status("Import failed: " + e.message);
+          console.warn("[cloud]", e);
+        });
+      };
+      reader.readAsText(file);
+    });
   }
 
   // Unity listens for keys on window (capture phase) and calls preventDefault, which blocks typing in the
@@ -496,7 +645,8 @@
   // Resolves when the game may start: saves merged (other builds' folders, and the cloud when logged
   // in), or the server did not answer in time.
   var ready = api("me").then(function (data) {
-    box.hidden = false;                       // the API exists (Worker); a plain file server has none
+    box.hidden = false;
+    btn.hidden = false;
     user = data.user;
     render();
   }, function (e) { console.warn("[cloud]", e); }).then(function () {

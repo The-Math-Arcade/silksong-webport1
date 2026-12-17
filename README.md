@@ -25,6 +25,10 @@ Some minor rendering issues may still exist. If you find one, please [open an is
 - **Low-end device?** Use **Build_02**. It has been heavily optimized.
 - **Have more than 8 GB of RAM?** Try **Build_01** for the best experience.
 
+## 💾 Save backups
+
+On a game page, use **SAVE** to download a JSON backup of the current browser save. Use **IMPORT** to select one of these backups and replace the current saves; the game reloads to apply it. When logged in, importing also replaces the cloud save. Without login, it updates only this browser.
+
 ## 📝 Credits
 
 If you host this build on any site other than **[manoob.top](https://manoob.top)**, please credit **Manoob**.
