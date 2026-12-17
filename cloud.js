@@ -514,6 +514,10 @@
       "#hks-admin .admin-files{display:flex;flex-direction:column;gap:6px;margin:14px 0}" +
       "#hks-admin .admin-file{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px;" +
       "border:1px solid #333;border-radius:6px}" +
+      "#hks-admin .admin-file-group{margin:12px 0}" +
+      "#hks-admin .admin-file-group>summary{cursor:pointer;padding:9px 0;color:#ddd;font-weight:600}" +
+      "#hks-admin .admin-file-group .admin-files{margin:6px 0}" +
+      "#hks-admin .admin-file-role{display:block;color:#9ca3af;font-size:12px}" +
       "#hks-admin .admin-file-name{min-width:0;overflow-wrap:anywhere;color:#ddd}" +
       "#hks-admin .admin-file-meta{color:#999;font-size:12px}" +
       "#hks-admin button{cursor:pointer;padding:8px 11px;border:0;border-radius:6px;background:#333;color:#eee;font:inherit}" +
@@ -737,10 +741,45 @@
         adminJsonData = value;
         return;
       }
+      if (path.length === 2 && path[0] === "playerData" &&
+          (path[1] === "maxHealth" || path[1] === "maxHealthBase") &&
+          adminJsonData.playerData && typeof adminJsonData.playerData === "object") {
+        ["health", "maxHealth", "maxHealthBase", "prevHealth"].forEach(function (key) {
+          if (Object.prototype.hasOwnProperty.call(adminJsonData.playerData, key)) {
+            adminJsonData.playerData[key] = value;
+          }
+        });
+        return;
+      }
       var parent = path.slice(0, -1).reduce(function (node, part) { return node[part]; }, adminJsonData);
       var key = path[path.length - 1];
       if (Array.isArray(parent)) parent[key] = value;
       else Object.defineProperty(parent, key, { value: value, enumerable: true, configurable: true, writable: true });
+    }
+
+    function adminWriteSave(entry) {
+      return readLocal().then(function (all) {
+        var update = {};
+        update[adminSelectedKey] = entry;
+        var path = adminSelectedKey, slash = path.lastIndexOf("/");
+        var folder = path.slice(0, slash + 1), filename = path.slice(slash + 1);
+        var match = /^user(\d+)(?:_(.+))?\.dat$/i.exec(filename);
+        if (match && !/\.bak/i.test(filename)) {
+          var pairedName = match[2] ? "user" + match[1] + ".dat" : null;
+          if (!match[2] && adminJsonData && adminJsonData.playerData && adminJsonData.playerData.version) {
+            pairedName = "user" + match[1] + "_" + adminJsonData.playerData.version + ".dat";
+          }
+          var pairedPath = pairedName && folder + pairedName;
+          if (pairedPath !== path && pairedPath && all[pairedPath]) {
+            update[pairedPath] = {
+              timestamp: entry.timestamp,
+              mode: Number(all[pairedPath].mode) || entry.mode,
+              contents: entry.contents,
+            };
+          }
+        }
+        return writeLocal(update);
+      });
     }
 
     function adminRenderJsonNode(label, value, path, depth, count) {
@@ -988,6 +1027,41 @@
       }
 
       var resourceGroup = group("Resources", "Quickly change recognized health, silk, and currency values. Changes save and reload the game.");
+      var player = adminJsonData.playerData;
+      if (player && typeof player === "object" &&
+          (typeof player.maxHealth === "number" || typeof player.maxHealthBase === "number")) {
+        var healthRow = document.createElement("div");
+        healthRow.className = "admin-cheat-row";
+        var healthName = document.createElement("span");
+        healthName.className = "admin-cheat-name";
+        healthName.textContent = "Max and current player health · " +
+          (player.maxHealth == null ? player.maxHealthBase : player.maxHealth);
+        var healthInput = document.createElement("input");
+        healthInput.type = "number";
+        healthInput.step = "1";
+        healthInput.value = String(player.maxHealth == null ? player.maxHealthBase : player.maxHealth);
+        healthInput.setAttribute("aria-label", "Set max and current player health");
+        var healthApply = document.createElement("button");
+        healthApply.type = "button";
+        healthApply.textContent = "Set health";
+        healthApply.addEventListener("click", function () {
+          var next = Number(healthInput.value);
+          if (!healthInput.value.trim() || !Number.isSafeInteger(next) || next < 1) {
+            adminMessage.textContent = "Enter a whole number of health points greater than zero.";
+            healthInput.focus();
+            return;
+          }
+          if (!confirm("Set current and maximum player health to " + next + " and reload the game?")) return;
+          ["health", "maxHealth", "maxHealthBase", "prevHealth"].forEach(function (key) {
+            if (Object.prototype.hasOwnProperty.call(player, key)) player[key] = next;
+          });
+          adminPersistJson();
+        });
+        healthRow.appendChild(healthName);
+        healthRow.appendChild(healthInput);
+        healthRow.appendChild(healthApply);
+        resourceGroup.appendChild(healthRow);
+      }
       if (!resources.length) {
         var noResources = document.createElement("p");
         noResources.className = "admin-help";
@@ -995,6 +1069,8 @@
         resourceGroup.appendChild(noResources);
       } else {
         resources.forEach(function (item) {
+          if (item.path.length === 2 && item.path[0] === "playerData" &&
+              ["health", "maxHealth", "maxHealthBase", "prevHealth"].indexOf(item.path[1]) >= 0) return;
           var row = document.createElement("div");
           row.className = "admin-cheat-row";
           var name = document.createElement("span");
@@ -1074,11 +1150,8 @@
       }
       var entry = { timestamp: new Date(), mode: mode, contents: contents };
       adminMessage.textContent = "Writing save file…";
-      Promise.resolve(ready).then(function () {
-        var update = {};
-        update[adminSelectedKey] = entry;
-        return writeLocal(update);
-      }).then(adminFinishChange, adminShowError);
+      Promise.resolve(ready).then(function () { return adminWriteSave(entry); })
+        .then(adminFinishChange, adminShowError);
     }
 
     function adminSelectView(view) {
@@ -1133,22 +1206,80 @@
       adminFiles.textContent = "";
       adminEditor.hidden = true;
       Promise.resolve(ready).then(readLocal).then(function (all) {
-        var keys = Object.keys(all).filter(mine).sort();
+        var keys = Object.keys(all).filter(function (key) {
+          return mine(key) && (Number(all[key].mode) & 0xF000) !== 0x4000;
+        });
         adminFiles.textContent = "";
         if (!keys.length) {
           adminMessage.textContent = "No save files found for this build yet.";
           return;
         }
         adminMessage.textContent = "";
+        var groups = [
+          { title: "Player saves", help: "Edit the versioned file for this build. The matching userN.dat compatibility copy is updated with it.", test: function (name) { return /^user\d+(?:_[^/]+)?\.dat$/i.test(name); }, open: true },
+          { title: "Settings and shared data", help: "PlayerPrefs and shared.dat are settings/shared state, not the player progress save.", test: function (name) { return name === "PlayerPrefs" || name === "shared.dat"; }, open: true },
+          { title: "Backups and restore points", help: "Automatic recovery copies. Usually leave these alone; they are not the active player save.", test: function (name, key) { return /\.bak\d*$/i.test(name) || /\/Restore_Points[^/]*\//i.test(key); }, open: false },
+          { title: "Other files", help: "Additional game data files.", test: function () { return true; }, open: false },
+        ];
+        var grouped = groups.map(function (group) {
+          return { definition: group, keys: [] };
+        });
         keys.forEach(function (key) {
+          var filename = key.slice(key.lastIndexOf("/") + 1);
+          for (var i = 0; i < grouped.length; i++) {
+            if (grouped[i].definition.test(filename, key)) {
+              grouped[i].keys.push(key);
+              break;
+            }
+          }
+        });
+        grouped.forEach(function (group) {
+          if (!group.keys.length) return;
+          group.keys.sort(function (a, b) {
+            var aName = a.slice(a.lastIndexOf("/") + 1), bName = b.slice(b.lastIndexOf("/") + 1);
+            var aVersioned = /^user\d+_[^/]+\.dat$/i.test(aName), bVersioned = /^user\d+_[^/]+\.dat$/i.test(bName);
+            return Number(bVersioned) - Number(aVersioned) || aName.localeCompare(bName);
+          });
+          var details = document.createElement("details");
+          details.className = "admin-file-group";
+          details.open = group.definition.open;
+          var summary = document.createElement("summary");
+          summary.textContent = group.definition.title + " (" + group.keys.length + ")";
+          details.appendChild(summary);
+          var help = document.createElement("p");
+          help.className = "admin-help";
+          help.textContent = group.definition.help;
+          details.appendChild(help);
+          var rows = document.createElement("div");
+          rows.className = "admin-files";
+          details.appendChild(rows);
+          adminFiles.appendChild(details);
+          group.keys.forEach(function (key) {
           var entry = all[key], row = document.createElement("div");
           var info = document.createElement("div"), name = document.createElement("div");
           var meta = document.createElement("div"), edit = document.createElement("button");
           var size = bytesOf(entry.contents || new Uint8Array(0)).byteLength;
+          var filename = key.slice(key.lastIndexOf("/") + 1);
           row.className = "admin-file";
           info.className = "admin-file-info";
           name.className = "admin-file-name";
-          name.textContent = key.slice(HOME.length) || "/";
+          name.textContent = filename;
+          if (/^user\d+_[^/]+\.dat$/i.test(filename)) {
+            var role = document.createElement("span");
+            role.className = "admin-file-role";
+            role.textContent = "Version-specific player save";
+            name.appendChild(role);
+          } else if (/^user\d+\.dat$/i.test(filename)) {
+            var legacyRole = document.createElement("span");
+            legacyRole.className = "admin-file-role";
+            legacyRole.textContent = "Compatibility copy; kept in sync with its versioned save";
+            name.appendChild(legacyRole);
+          } else if (/\.bak\d*$/i.test(filename) || /\/Restore_Points[^/]*\//i.test(key)) {
+            var backupRole = document.createElement("span");
+            backupRole.className = "admin-file-role";
+            backupRole.textContent = "Automatic backup / restore data";
+            name.appendChild(backupRole);
+          }
           meta.className = "admin-file-meta";
           meta.textContent = size + " bytes · mode " + Number(entry.mode || 0) +
             " · " + new Date(time(entry.timestamp)).toLocaleString();
@@ -1189,15 +1320,15 @@
           row.appendChild(edit);
           if ((Number(entry.mode) & 0xF000) === 0x8000) {
             var download = document.createElement("button");
-            var filename = key.slice(key.lastIndexOf("/") + 1).replace(/[^A-Za-z0-9._-]/g, "_") || "save.dat";
+            var downloadName = filename.replace(/[^A-Za-z0-9._-]/g, "_") || "save.dat";
             download.type = "button";
-            download.textContent = /\.dat$/i.test(filename) ? "Download .dat" : "Download";
+            download.textContent = /\.dat$/i.test(downloadName) ? "Download .dat" : "Download";
             download.title = "Download the original save file bytes";
             download.addEventListener("click", function () {
               var blob = new Blob([bytesOf(entry.contents || new Uint8Array(0))], { type: "application/octet-stream" });
               var url = URL.createObjectURL(blob), link = document.createElement("a");
               link.href = url;
-              link.download = filename;
+              link.download = downloadName;
               document.body.appendChild(link);
               link.click();
               link.remove();
@@ -1216,7 +1347,8 @@
               .then(adminFinishChange, adminShowError);
           });
           row.appendChild(remove);
-          adminFiles.appendChild(row);
+          rows.appendChild(row);
+          });
         });
       }).catch(adminShowError);
     }
@@ -1298,11 +1430,8 @@
       if (!confirm("Replace this save file's contents and reload the game?\n\n" + adminSelectedKey)) return;
       var entry = { timestamp: new Date(), mode: mode, contents: contents };
       adminMessage.textContent = "Writing save file…";
-      Promise.resolve(ready).then(function () {
-        var update = {};
-        update[adminSelectedKey] = entry;
-        return writeLocal(update);
-      }).then(adminFinishChange, adminShowError);
+      Promise.resolve(ready).then(function () { return adminWriteSave(entry); })
+        .then(adminFinishChange, adminShowError);
     });
   }
 
