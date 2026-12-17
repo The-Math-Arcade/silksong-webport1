@@ -523,6 +523,14 @@
       "#hks-admin .admin-help{margin:12px 0}" +
       "#hks-admin .admin-editor-tools{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}" +
       "#hks-admin .admin-editor-tools button[aria-pressed=true]{background:#555}" +
+      "#hks-admin .admin-cheats{display:flex;flex-direction:column;gap:10px;margin:12px 0}" +
+      "#hks-admin .admin-cheat-group{padding:12px;border:1px solid #333;border-radius:8px;background:#1d1d1d}" +
+      "#hks-admin .admin-cheat-group h3{margin:0 0 8px;font-size:15px}" +
+      "#hks-admin .admin-cheat-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid #333}" +
+      "#hks-admin .admin-cheat-name{min-width:0;overflow-wrap:anywhere;color:#ddd}" +
+      "#hks-admin .admin-cheat-value{color:#999;font-size:12px}" +
+      "#hks-admin .admin-cheat-row input{width:120px;max-width:35%;padding:7px}" +
+      "#hks-admin .admin-cheat-row button{flex:none}" +
       "#hks-admin .admin-json-tree{display:flex;flex-direction:column;gap:6px;margin:12px 0}" +
       "#hks-admin .admin-json-node{min-width:0;padding:8px;border:1px solid #333;border-radius:6px;background:#1d1d1d}" +
       "#hks-admin .admin-json-node>summary{cursor:pointer;color:#ddd;overflow-wrap:anywhere}" +
@@ -534,7 +542,7 @@
       "#hks-admin .admin-json-actions{display:flex;flex-wrap:wrap;gap:5px}" +
       "#hks-admin .admin-json-add{display:grid;grid-template-columns:minmax(90px,1fr) minmax(110px,2fr) auto;gap:6px;margin-top:8px}" +
       "#hks-admin .admin-json-add input{box-sizing:border-box;min-width:0;width:100%;padding:7px;border:1px solid #444;border-radius:5px;background:#101010;color:#eee;font:13px/1.4 ui-monospace,Menlo,monospace}" +
-      "#hks-admin .admin-raw[hidden],#hks-admin .admin-json-tree[hidden]{display:none!important}" +
+      "#hks-admin .admin-raw[hidden],#hks-admin .admin-json-tree[hidden],#hks-admin .admin-cheats[hidden]{display:none!important}" +
       "@media(max-width:600px){#hks-admin{padding:14px}#hks-admin .admin-file{align-items:flex-start}#hks-admin .admin-json-value{grid-template-columns:1fr auto}#hks-admin .admin-json-label{grid-column:1/-1}#hks-admin .admin-json-add{grid-template-columns:1fr}#hks-admin .admin-actions{flex-wrap:wrap}}"
       : "");
   document.head.appendChild(css);
@@ -564,7 +572,8 @@
 
   var adminOverlay = null, adminMessage = null, adminFiles = null, adminEditor = null;
   var adminCode = null, adminWorkspace = null, adminEditPath = null, adminContents = null, adminMode = null;
-  var adminJsonTree = null, adminRaw = null, adminFieldsTab = null, adminRawTab = null;
+  var adminJsonTree = null, adminCheats = null, adminRaw = null, adminCheatsTab = null;
+  var adminFieldsTab = null, adminRawTab = null;
   var adminUnlocked = false, adminSelectedKey = null;
   if (isBuild02) {
     adminOverlay = document.createElement("div");
@@ -583,8 +592,10 @@
       '<button class="admin-lock" type="button">Lock</button></div>' +
       '<div class="admin-files"></div>' +
       '<div class="admin-editor" hidden><label>File path<input class="admin-path" type="text" readonly></label>' +
-      '<div class="admin-editor-tools"><button class="admin-fields-tab" type="button" aria-pressed="true">Edit fields</button>' +
+      '<div class="admin-editor-tools"><button class="admin-cheats-tab" type="button" aria-pressed="true">Cheat tools</button>' +
+      '<button class="admin-fields-tab" type="button" aria-pressed="false">Edit fields</button>' +
       '<button class="admin-raw-tab" type="button" aria-pressed="false">Raw base64</button></div>' +
+      '<div class="admin-cheats"></div>' +
       '<div class="admin-json-tree"></div>' +
       '<div class="admin-raw" hidden><label>Contents (base64)<textarea class="admin-contents" spellcheck="false"></textarea></label></div>' +
       '<label>File mode<input class="admin-mode" type="number" step="1"></label>' +
@@ -601,7 +612,9 @@
     adminContents = adminOverlay.querySelector(".admin-contents");
     adminMode = adminOverlay.querySelector(".admin-mode");
     adminJsonTree = adminOverlay.querySelector(".admin-json-tree");
+    adminCheats = adminOverlay.querySelector(".admin-cheats");
     adminRaw = adminOverlay.querySelector(".admin-raw");
+    adminCheatsTab = adminOverlay.querySelector(".admin-cheats-tab");
     adminFieldsTab = adminOverlay.querySelector(".admin-fields-tab");
     adminRawTab = adminOverlay.querySelector(".admin-raw-tab");
   }
@@ -858,12 +871,183 @@
     function adminRenderJsonTree() {
       adminJsonTree.textContent = "";
       adminJsonTree.appendChild(adminRenderJsonNode("Save data", adminJsonData, [], 0, { value: 0 }));
+      adminRenderCheats();
     }
 
-    function adminSelectRaw(raw) {
-      if (raw && !adminEditingRaw && adminHasJson) {
+    function adminWalkJson(node, path, visit, depth, count) {
+      if (node === null || typeof node !== "object") {
+        visit(node, path);
+        return;
+      }
+      if (depth >= 25 || count.value >= 3000) return;
+      Object.keys(node).forEach(function (key) {
+        if (count.value >= 3000) return;
+        count.value++;
+        adminWalkJson(node[key], path.concat(Array.isArray(node) ? Number(key) : key), visit, depth + 1, count);
+      });
+    }
+
+    function adminDisplayPath(path) {
+      return path.reduce(function (name, part) {
+        return name + (typeof part === "number" ? "[" + part + "]" : (name ? "." : "") + part);
+      }, "");
+    }
+
+    function adminRenderCheats() {
+      adminCheats.textContent = "";
+      var invincibility = [], resources = [], progress = [], count = { value: 0 };
+      adminWalkJson(adminJsonData, [], function (value, path) {
+        if (!path.length) return;
+        var key = String(path[path.length - 1]);
+        var item = { value: value, path: path, name: adminDisplayPath(path) };
+        if (typeof value === "boolean" && /invinc|invulner|god.?mode|damage.?immune|no.?damage/i.test(key)) {
+          invincibility.push(item);
+        } else if (typeof value === "number" && /health|(?:^|[^a-z])hp(?:$|[^a-z])|silk|geo|currency|money|coin/i.test(key)) {
+          resources.push(item);
+        } else if (typeof value === "boolean" && /unlock|quest|ability|tool|crest|item|charm|permit/i.test(key)) {
+          progress.push(item);
+        }
+      }, 0, count);
+
+      function group(title, description) {
+        var section = document.createElement("section");
+        section.className = "admin-cheat-group";
+        var heading = document.createElement("h3");
+        heading.textContent = title;
+        section.appendChild(heading);
+        if (description) {
+          var help = document.createElement("p");
+          help.className = "admin-help";
+          help.textContent = description;
+          section.appendChild(help);
+        }
+        adminCheats.appendChild(section);
+        return section;
+      }
+
+      var invGroup = group("Invincibility", "This only works if the save already contains an invincibility flag. Changes are saved and applied after the game reloads.");
+      if (!invincibility.length) {
+        var unavailable = document.createElement("button");
+        unavailable.type = "button";
+        unavailable.disabled = true;
+        unavailable.textContent = "No invincibility flag in this save";
+        invGroup.appendChild(unavailable);
+        var explanation = document.createElement("p");
+        explanation.className = "admin-help";
+        explanation.textContent = "This build has no runtime cheat hook, so a save-only invincibility toggle is unavailable here.";
+        invGroup.appendChild(explanation);
+      } else {
+        invincibility.forEach(function (item) {
+          var row = document.createElement("div");
+          row.className = "admin-cheat-row";
+          var name = document.createElement("span");
+          name.className = "admin-cheat-name";
+          name.textContent = item.name + " · " + (item.value ? "On" : "Off");
+          var enable = document.createElement("button");
+          enable.type = "button";
+          enable.textContent = item.value ? "Already on" : "Enable";
+          enable.disabled = item.value;
+          enable.addEventListener("click", function () {
+            if (!confirm("Enable this saved invincibility flag and reload the game?\n\n" + item.name)) return;
+            adminSetJsonValue(item.path, true);
+            adminPersistJson();
+          });
+          row.appendChild(name);
+          row.appendChild(enable);
+          invGroup.appendChild(row);
+        });
+      }
+
+      var resourceGroup = group("Resources", "Quickly change recognized numeric resource values. Each change writes the save and reloads the game.");
+      if (!resources.length) {
+        var noResources = document.createElement("p");
+        noResources.className = "admin-help";
+        noResources.textContent = "No matching health, silk, or currency fields were found.";
+        resourceGroup.appendChild(noResources);
+      } else {
+        resources.forEach(function (item) {
+          var row = document.createElement("div");
+          row.className = "admin-cheat-row";
+          var name = document.createElement("span");
+          name.className = "admin-cheat-name";
+          name.textContent = item.name + " · " + item.value;
+          var input = document.createElement("input");
+          input.type = "number";
+          input.step = "any";
+          input.value = String(item.value);
+          input.setAttribute("aria-label", "New value for " + item.name);
+          var apply = document.createElement("button");
+          apply.type = "button";
+          apply.textContent = "Set";
+          apply.addEventListener("click", function () {
+            var next = Number(input.value);
+            if (!input.value.trim() || !Number.isFinite(next)) {
+              adminMessage.textContent = "Enter a finite number for " + item.name + ".";
+              input.focus();
+              return;
+            }
+            if (!confirm("Set this save value and reload the game?\n\n" + item.name + " = " + next)) return;
+            adminSetJsonValue(item.path, next);
+            adminPersistJson();
+          });
+          row.appendChild(name);
+          row.appendChild(input);
+          row.appendChild(apply);
+          resourceGroup.appendChild(row);
+        });
+      }
+
+      var progressGroup = group("Progress and equipment flags", "Enable or disable matching boolean fields already present in this save.");
+      if (!progress.length) {
+        var noProgress = document.createElement("p");
+        noProgress.className = "admin-help";
+        noProgress.textContent = "No matching progress or equipment flags were found.";
+        progressGroup.appendChild(noProgress);
+      } else {
+        progress.forEach(function (item) {
+          var row = document.createElement("div");
+          row.className = "admin-cheat-row";
+          var name = document.createElement("span");
+          name.className = "admin-cheat-name";
+          name.textContent = item.name + " · " + (item.value ? "On" : "Off");
+          var toggle = document.createElement("button");
+          toggle.type = "button";
+          toggle.textContent = item.value ? "Disable" : "Enable";
+          toggle.addEventListener("click", function () {
+            if (!confirm((item.value ? "Disable" : "Enable") + " this saved flag and reload the game?\n\n" + item.name)) return;
+            adminSetJsonValue(item.path, !item.value);
+            adminPersistJson();
+          });
+          row.appendChild(name);
+          row.appendChild(toggle);
+          progressGroup.appendChild(row);
+        });
+      }
+    }
+
+    function adminPersistJson() {
+      if (!adminSelectedKey || !mine(adminSelectedKey) || !adminHasJson) {
+        adminMessage.textContent = "Select a JSON save file before using cheat tools.";
+        return;
+      }
+      var modeText = adminMode.value.trim(), mode = Number(modeText);
+      if (!modeText || !Number.isSafeInteger(mode)) {
+        adminMessage.textContent = "File mode must be a whole number.";
+        return;
+      }
+      var entry = { timestamp: new Date(), mode: mode, contents: new TextEncoder().encode(JSON.stringify(adminJsonData)) };
+      adminMessage.textContent = "Writing save file…";
+      Promise.resolve(ready).then(function () {
+        var update = {};
+        update[adminSelectedKey] = entry;
+        return writeLocal(update);
+      }).then(adminFinishChange, adminShowError);
+    }
+
+    function adminSelectView(view) {
+      if (view === "raw" && !adminEditingRaw && adminHasJson) {
         adminContents.value = toB64(new TextEncoder().encode(JSON.stringify(adminJsonData)));
-      } else if (!raw && adminEditingRaw) {
+      } else if (view !== "raw" && adminEditingRaw) {
         try {
           adminJsonData = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fromB64(adminContents.value.trim())));
           adminHasJson = true;
@@ -873,11 +1057,13 @@
         }
         adminRenderJsonTree();
       }
-      adminEditingRaw = raw;
-      adminRaw.hidden = !raw;
-      adminJsonTree.hidden = raw;
-      adminFieldsTab.setAttribute("aria-pressed", String(!raw));
-      adminRawTab.setAttribute("aria-pressed", String(raw));
+      adminEditingRaw = view === "raw";
+      adminRaw.hidden = view !== "raw";
+      adminJsonTree.hidden = view !== "fields";
+      adminCheats.hidden = view !== "cheats";
+      adminCheatsTab.setAttribute("aria-pressed", String(view === "cheats"));
+      adminFieldsTab.setAttribute("aria-pressed", String(view === "fields"));
+      adminRawTab.setAttribute("aria-pressed", String(view === "raw"));
       adminMessage.textContent = "";
     }
 
@@ -926,20 +1112,23 @@
             adminContents.value = toB64(entry.contents || new Uint8Array(0));
             adminMode.value = String(Number(entry.mode) || 0);
             adminEditor.hidden = false;
+            adminEditingRaw = false;
             try {
               adminJsonData = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytesOf(entry.contents || new Uint8Array(0))));
               adminHasJson = true;
               adminFieldsTab.hidden = false;
               adminJsonTree.hidden = false;
               adminRenderJsonTree();
-              adminSelectRaw(false);
+              adminCheatsTab.hidden = false;
+              adminSelectView("cheats");
             } catch (error) {
               adminJsonData = null;
               adminHasJson = false;
               adminJsonTree.textContent = "This save file is not valid UTF-8 JSON. Use Raw base64 to edit it.";
               adminJsonTree.hidden = true;
               adminFieldsTab.hidden = true;
-              adminSelectRaw(true);
+              adminCheatsTab.hidden = true;
+              adminSelectView("raw");
               adminContents.focus();
             }
           });
@@ -1012,8 +1201,9 @@
       adminSelectedKey = null;
       adminEditor.hidden = true;
     });
-    adminFieldsTab.addEventListener("click", function () { adminSelectRaw(false); });
-    adminRawTab.addEventListener("click", function () { adminSelectRaw(true); adminContents.focus(); });
+    adminCheatsTab.addEventListener("click", function () { adminSelectView("cheats"); });
+    adminFieldsTab.addEventListener("click", function () { adminSelectView("fields"); });
+    adminRawTab.addEventListener("click", function () { adminSelectView("raw"); adminContents.focus(); });
     adminSave.addEventListener("click", function () {
       if (!adminSelectedKey || !mine(adminSelectedKey)) {
         adminMessage.textContent = "Select a save file from this build first.";
