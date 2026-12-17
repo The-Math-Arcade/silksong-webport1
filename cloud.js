@@ -501,7 +501,7 @@
       "#hks-admin-overlay{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:16px;" +
       "box-sizing:border-box;background:rgba(0,0,0,.78);color:#eee;font:14px/1.45 -apple-system,system-ui,sans-serif}" +
       "#hks-admin-overlay[hidden]{display:none!important}" +
-      "#hks-admin{box-sizing:border-box;width:min(620px,100%);max-height:min(85vh,760px);overflow:auto;padding:20px;" +
+      "#hks-admin{box-sizing:border-box;width:min(850px,100%);max-height:min(90vh,900px);overflow:auto;padding:20px;" +
       "border:1px solid rgba(255,255,255,.2);border-radius:12px;background:#171717;box-shadow:0 12px 50px #000}" +
       "#hks-admin h2{margin:0;font-size:18px;font-weight:600}" +
       "#hks-admin .admin-head,#hks-admin .admin-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}" +
@@ -520,7 +520,22 @@
       "#hks-admin button:hover{background:#484848}" +
       "#hks-admin .admin-file button{flex:none;padding:6px 9px}" +
       "#hks-admin .admin-danger{color:#ffb0b0}" +
-      "@media(max-width:480px){#hks-admin{padding:14px}#hks-admin .admin-file{align-items:flex-start}}"
+      "#hks-admin .admin-help{margin:12px 0}" +
+      "#hks-admin .admin-editor-tools{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}" +
+      "#hks-admin .admin-editor-tools button[aria-pressed=true]{background:#555}" +
+      "#hks-admin .admin-json-tree{display:flex;flex-direction:column;gap:6px;margin:12px 0}" +
+      "#hks-admin .admin-json-node{min-width:0;padding:8px;border:1px solid #333;border-radius:6px;background:#1d1d1d}" +
+      "#hks-admin .admin-json-node>summary{cursor:pointer;color:#ddd;overflow-wrap:anywhere}" +
+      "#hks-admin .admin-json-children{display:flex;flex-direction:column;gap:6px;margin:8px 0 0 12px}" +
+      "#hks-admin .admin-json-value{display:grid;grid-template-columns:minmax(100px,1fr) minmax(120px,2fr) auto;align-items:center;gap:8px}" +
+      "#hks-admin .admin-json-label{min-width:0;overflow-wrap:anywhere;color:#ddd}" +
+      "#hks-admin .admin-json-input{box-sizing:border-box;min-width:0;width:100%;padding:7px;border:1px solid #444;border-radius:5px;background:#101010;color:#eee;font:inherit}" +
+      "#hks-admin .admin-json-input[type=checkbox]{width:18px;height:18px;justify-self:start}" +
+      "#hks-admin .admin-json-actions{display:flex;flex-wrap:wrap;gap:5px}" +
+      "#hks-admin .admin-json-add{display:grid;grid-template-columns:minmax(90px,1fr) minmax(110px,2fr) auto;gap:6px;margin-top:8px}" +
+      "#hks-admin .admin-json-add input{box-sizing:border-box;min-width:0;width:100%;padding:7px;border:1px solid #444;border-radius:5px;background:#101010;color:#eee;font:13px/1.4 ui-monospace,Menlo,monospace}" +
+      "#hks-admin .admin-raw[hidden],#hks-admin .admin-json-tree[hidden]{display:none!important}" +
+      "@media(max-width:600px){#hks-admin{padding:14px}#hks-admin .admin-file{align-items:flex-start}#hks-admin .admin-json-value{grid-template-columns:1fr auto}#hks-admin .admin-json-label{grid-column:1/-1}#hks-admin .admin-json-add{grid-template-columns:1fr}#hks-admin .admin-actions{flex-wrap:wrap}}"
       : "");
   document.head.appendChild(css);
 
@@ -549,6 +564,7 @@
 
   var adminOverlay = null, adminMessage = null, adminFiles = null, adminEditor = null;
   var adminCode = null, adminWorkspace = null, adminEditPath = null, adminContents = null, adminMode = null;
+  var adminJsonTree = null, adminRaw = null, adminFieldsTab = null, adminRawTab = null;
   var adminUnlocked = false, adminSelectedKey = null;
   if (isBuild02) {
     adminOverlay = document.createElement("div");
@@ -562,12 +578,15 @@
       '<label>Access code<input class="admin-code" type="password" inputmode="numeric" autocomplete="off"></label>' +
       '<button class="admin-unlock" type="button">Unlock</button></div>' +
       '<p class="admin-message" role="status" aria-live="polite"></p>' +
-      '<div class="admin-workspace" hidden><p class="admin-help">Save contents are shown as base64. Editing or deleting a file writes to this browser\'s save database and reloads the game to apply it.</p>' +
+      '<div class="admin-workspace" hidden><p class="admin-help">Edit JSON save fields with controls, or use raw base64 for other file formats. Changes are written to this browser and the game reloads to apply them.</p>' +
       '<div class="admin-actions"><button class="admin-refresh" type="button">Refresh files</button>' +
       '<button class="admin-lock" type="button">Lock</button></div>' +
       '<div class="admin-files"></div>' +
       '<div class="admin-editor" hidden><label>File path<input class="admin-path" type="text" readonly></label>' +
-      '<label>Contents (base64)<textarea class="admin-contents" spellcheck="false"></textarea></label>' +
+      '<div class="admin-editor-tools"><button class="admin-fields-tab" type="button" aria-pressed="true">Edit fields</button>' +
+      '<button class="admin-raw-tab" type="button" aria-pressed="false">Raw base64</button></div>' +
+      '<div class="admin-json-tree"></div>' +
+      '<div class="admin-raw" hidden><label>Contents (base64)<textarea class="admin-contents" spellcheck="false"></textarea></label></div>' +
       '<label>File mode<input class="admin-mode" type="number" step="1"></label>' +
       '<div class="admin-actions"><button class="admin-save" type="button">Save and reload</button>' +
       '<button class="admin-cancel" type="button">Cancel edit</button></div></div>' +
@@ -581,6 +600,10 @@
     adminEditPath = adminOverlay.querySelector(".admin-path");
     adminContents = adminOverlay.querySelector(".admin-contents");
     adminMode = adminOverlay.querySelector(".admin-mode");
+    adminJsonTree = adminOverlay.querySelector(".admin-json-tree");
+    adminRaw = adminOverlay.querySelector(".admin-raw");
+    adminFieldsTab = adminOverlay.querySelector(".admin-fields-tab");
+    adminRawTab = adminOverlay.querySelector(".admin-raw-tab");
   }
 
   function status(text) { statusEl.textContent = text || ""; statusEl.hidden = !text; }
@@ -672,10 +695,197 @@
     var adminLockButton = adminOverlay.querySelector(".admin-lock");
     var adminSave = adminOverlay.querySelector(".admin-save");
     var adminCancel = adminOverlay.querySelector(".admin-cancel");
+    var adminJsonData = null, adminHasJson = false, adminEditingRaw = false;
+
+    function adminJsonKind(value) {
+      if (value === null) return "null";
+      if (Array.isArray(value)) return "array";
+      return typeof value === "object" ? "object" : typeof value;
+    }
+
+    function adminSetJsonValue(path, value) {
+      if (!path.length) {
+        adminJsonData = value;
+        return;
+      }
+      var parent = path.slice(0, -1).reduce(function (node, part) { return node[part]; }, adminJsonData);
+      var key = path[path.length - 1];
+      if (Array.isArray(parent)) parent[key] = value;
+      else Object.defineProperty(parent, key, { value: value, enumerable: true, configurable: true, writable: true });
+    }
+
+    function adminRenderJsonNode(label, value, path, depth, count) {
+      count.value++;
+      var kind = adminJsonKind(value), node;
+      if (kind === "object" || kind === "array") {
+        node = document.createElement("details");
+        node.className = "admin-json-node";
+        if (!depth) node.open = true;
+        var summary = document.createElement("summary");
+        summary.textContent = label + " · " + kind + " (" + (kind === "array" ? value.length : Object.keys(value).length) + ")";
+        node.appendChild(summary);
+        if (depth >= 25 || count.value >= 3000) {
+          var limit = document.createElement("div");
+          limit.className = "admin-help";
+          limit.textContent = "Nested data is too large to display here; use Raw base64 to edit this file.";
+          node.appendChild(limit);
+          return node;
+        }
+        var children = document.createElement("div");
+        children.className = "admin-json-children";
+        (kind === "array" ? value.map(function (_, index) { return String(index); }) : Object.keys(value)).forEach(function (key) {
+          if (count.value >= 3000) return;
+          children.appendChild(adminRenderJsonNode(key, value[key], path.concat(kind === "array" ? Number(key) : key), depth + 1, count));
+        });
+        var add = document.createElement("form");
+        add.className = "admin-json-add";
+        var field = null;
+        if (kind === "object") {
+          field = document.createElement("input");
+          field.placeholder = "Field name";
+          field.setAttribute("aria-label", "New field name");
+          add.appendChild(field);
+        }
+        var valueInput = document.createElement("input");
+        valueInput.placeholder = "Value as JSON";
+        valueInput.setAttribute("aria-label", kind === "array" ? "New array item as JSON" : "New field value as JSON");
+        add.appendChild(valueInput);
+        var addButton = document.createElement("button");
+        addButton.type = "submit";
+        addButton.textContent = kind === "array" ? "Add item" : "Add field";
+        add.appendChild(addButton);
+        add.addEventListener("submit", function (event) {
+          event.preventDefault();
+          var parsed;
+          try { parsed = JSON.parse(valueInput.value); }
+          catch (error) {
+            adminMessage.textContent = "New value must be valid JSON (for example: \"value\", 1, true, or {}).";
+            return;
+          }
+          if (kind === "array") value.push(parsed);
+          else {
+            var name = field.value;
+            if (!name) {
+              adminMessage.textContent = "Enter a field name.";
+              field.focus();
+              return;
+            }
+            if (Object.prototype.hasOwnProperty.call(value, name)) {
+              adminMessage.textContent = "That field already exists.";
+              field.focus();
+              return;
+            }
+            Object.defineProperty(value, name, { value: parsed, enumerable: true, configurable: true, writable: true });
+          }
+          adminMessage.textContent = "";
+          adminRenderJsonTree();
+        });
+        children.appendChild(add);
+        node.appendChild(children);
+        if (path.length) {
+          var remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "admin-danger";
+          remove.textContent = "Remove";
+          remove.addEventListener("click", function (event) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!confirm("Remove this " + (kind === "array" ? "array item" : "field") + "?\n\n" + label)) return;
+            var parent = path.slice(0, -1).reduce(function (current, part) { return current[part]; }, adminJsonData);
+            if (Array.isArray(parent)) parent.splice(path[path.length - 1], 1);
+            else delete parent[path[path.length - 1]];
+            adminRenderJsonTree();
+          });
+          children.insertBefore(remove, children.firstChild);
+        }
+        return node;
+      }
+
+      node = document.createElement("div");
+      node.className = "admin-json-node admin-json-value";
+      var name = document.createElement("span");
+      name.className = "admin-json-label";
+      name.textContent = label + " · " + kind;
+      var input = document.createElement("input");
+      input.className = "admin-json-input";
+      if (kind === "boolean") {
+        input.type = "checkbox";
+        input.checked = value;
+      } else {
+        input.type = kind === "number" ? "number" : "text";
+        input.value = kind === "null" ? "" : String(value);
+        input.placeholder = kind === "null" ? "Replace null with text" : "";
+        if (kind === "number") input.step = "any";
+      }
+      var actions = document.createElement("div");
+      actions.className = "admin-json-actions";
+      var change = document.createElement("button");
+      change.type = "button";
+      change.textContent = "Change";
+      change.addEventListener("click", function () {
+        var next = input.type === "checkbox" ? input.checked :
+          kind === "number" ? Number(input.value) : input.value;
+        if (kind === "number" && (!input.value.trim() || !Number.isFinite(next))) {
+          adminMessage.textContent = "Enter a finite number for " + label + ".";
+          input.focus();
+          return;
+        }
+        adminSetJsonValue(path, next);
+        adminMessage.textContent = "";
+        adminRenderJsonTree();
+      });
+      actions.appendChild(change);
+      if (path.length) {
+        var removeValue = document.createElement("button");
+        removeValue.type = "button";
+        removeValue.className = "admin-danger";
+        removeValue.textContent = "Remove";
+        removeValue.addEventListener("click", function () {
+          if (!confirm("Remove this field?\n\n" + label)) return;
+          var parent = path.slice(0, -1).reduce(function (current, part) { return current[part]; }, adminJsonData);
+          if (Array.isArray(parent)) parent.splice(path[path.length - 1], 1);
+          else delete parent[path[path.length - 1]];
+          adminRenderJsonTree();
+        });
+        actions.appendChild(removeValue);
+      }
+      node.appendChild(name);
+      node.appendChild(input);
+      node.appendChild(actions);
+      return node;
+    }
+
+    function adminRenderJsonTree() {
+      adminJsonTree.textContent = "";
+      adminJsonTree.appendChild(adminRenderJsonNode("Save data", adminJsonData, [], 0, { value: 0 }));
+    }
+
+    function adminSelectRaw(raw) {
+      if (raw && !adminEditingRaw && adminHasJson) {
+        adminContents.value = toB64(new TextEncoder().encode(JSON.stringify(adminJsonData)));
+      } else if (!raw && adminEditingRaw) {
+        try {
+          adminJsonData = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fromB64(adminContents.value.trim())));
+          adminHasJson = true;
+        } catch (error) {
+          adminMessage.textContent = "Fields view requires valid UTF-8 JSON. Correct it in Raw base64 or cancel.";
+          return;
+        }
+        adminRenderJsonTree();
+      }
+      adminEditingRaw = raw;
+      adminRaw.hidden = !raw;
+      adminJsonTree.hidden = raw;
+      adminFieldsTab.setAttribute("aria-pressed", String(!raw));
+      adminRawTab.setAttribute("aria-pressed", String(raw));
+      adminMessage.textContent = "";
+    }
 
     function adminLock() {
       adminUnlocked = false;
       adminSelectedKey = null;
+      adminJsonData = null;
+      adminHasJson = false;
       adminCode.value = "";
       adminGate.hidden = false;
       adminWorkspace.hidden = true;
@@ -716,7 +926,22 @@
             adminContents.value = toB64(entry.contents || new Uint8Array(0));
             adminMode.value = String(Number(entry.mode) || 0);
             adminEditor.hidden = false;
-            adminContents.focus();
+            try {
+              adminJsonData = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytesOf(entry.contents || new Uint8Array(0))));
+              adminHasJson = true;
+              adminFieldsTab.hidden = false;
+              adminJsonTree.hidden = false;
+              adminRenderJsonTree();
+              adminSelectRaw(false);
+            } catch (error) {
+              adminJsonData = null;
+              adminHasJson = false;
+              adminJsonTree.textContent = "This save file is not valid UTF-8 JSON. Use Raw base64 to edit it.";
+              adminJsonTree.hidden = true;
+              adminFieldsTab.hidden = true;
+              adminSelectRaw(true);
+              adminContents.focus();
+            }
           });
           info.appendChild(name);
           info.appendChild(meta);
@@ -787,6 +1012,8 @@
       adminSelectedKey = null;
       adminEditor.hidden = true;
     });
+    adminFieldsTab.addEventListener("click", function () { adminSelectRaw(false); });
+    adminRawTab.addEventListener("click", function () { adminSelectRaw(true); adminContents.focus(); });
     adminSave.addEventListener("click", function () {
       if (!adminSelectedKey || !mine(adminSelectedKey)) {
         adminMessage.textContent = "Select a save file from this build first.";
@@ -797,9 +1024,12 @@
         adminMessage.textContent = "File mode must be a whole number.";
         return;
       }
-      try { contents = fromB64(adminContents.value.trim()); }
-      catch (error) {
-        adminMessage.textContent = "Contents must be valid base64.";
+      try {
+        contents = adminEditingRaw
+          ? fromB64(adminContents.value.trim())
+          : new TextEncoder().encode(JSON.stringify(adminJsonData));
+      } catch (error) {
+        adminMessage.textContent = adminEditingRaw ? "Contents must be valid base64." : "Could not encode the JSON save data.";
         return;
       }
       if (!confirm("Replace this save file's contents and reload the game?\n\n" + adminSelectedKey)) return;
