@@ -29,7 +29,7 @@ Some minor rendering issues may still exist. If you find one, please [open an is
 
 On a game page, use **SAVE** to download a JSON backup of the current browser save. Use **IMPORT** to select one of these backups and replace the current saves; the game reloads to apply it. When logged in, importing also replaces the cloud save. Without login, it updates only this browser.
 
-Build_02 also has an access-code-gated **ADMIN** menu with a direct download option for original save files (including `.dat` files), save-backed cheat tools for recognized invincibility, resource, and progress fields in JSON saves, and a full JSON field editor. Current Unity-serialized binary save files remain available through the raw base64 editor but cannot be safely changed with these tools. Changes trigger a game reload, and cloud sync is attempted when logged in. These tools only affect fields already present in supported saves; they do not provide live runtime cheats. The code only gates the page UI and is not a security boundary.
+Build_02 also has an access-code-gated **ADMIN** menu with a direct download option for original save files (including `.dat` files), save-backed cheat tools for recognized invincibility, resource, and progress fields in JSON saves, and a full JSON field editor. Current Unity-serialized binary save files remain available through the raw base64 editor but cannot be safely changed with these tools. Changes trigger a game reload, and cloud sync is attempted when logged in. These tools only affect fields already present in supported saves; they do not provide live runtime cheats. The code only gates the page UI and is not a security boundary. 
 
 ## 📝 Credits
 
