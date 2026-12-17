@@ -587,7 +587,7 @@
       '<label>Access code<input class="admin-code" type="password" inputmode="numeric" autocomplete="off"></label>' +
       '<button class="admin-unlock" type="button">Unlock</button></div>' +
       '<p class="admin-message" role="status" aria-live="polite"></p>' +
-      '<div class="admin-workspace" hidden><p class="admin-help">This menu edits saves already loaded in this browser. Use IMPORT to load a backup first. Use Download .dat beside a save file to export its original bytes. JSON saves have cheat tools and field controls; other formats can be viewed as raw base64. Changes are written to this browser and the game reloads to apply them.</p>' +
+      '<div class="admin-workspace" hidden><p class="admin-help">This menu edits saves already loaded in this browser. Use IMPORT to load a backup first. Silksong .dat saves can be decrypted, edited, and re-encrypted here; use Download .dat to export an original file. Changes are written to this browser and the game reloads to apply them.</p>' +
       '<div class="admin-actions"><button class="admin-refresh" type="button">Refresh files</button>' +
       '<button class="admin-lock" type="button">Lock</button></div>' +
       '<div class="admin-files"></div>' +
@@ -708,7 +708,23 @@
     var adminLockButton = adminOverlay.querySelector(".admin-lock");
     var adminSave = adminOverlay.querySelector(".admin-save");
     var adminCancel = adminOverlay.querySelector(".admin-cancel");
-    var adminJsonData = null, adminHasJson = false, adminEditingRaw = false;
+    var adminJsonData = null, adminHasJson = false, adminEditingRaw = false, adminEncodedDat = false;
+
+    function adminParseSave(bytes) {
+      try {
+        return {
+          data: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+          encodedDat: false,
+        };
+      } catch (jsonError) {
+        if (!window.hksSaveCodec) throw new Error("The .dat save decoder is unavailable");
+        try {
+          return { data: JSON.parse(window.hksSaveCodec.decode(bytes)), encodedDat: true };
+        } catch (datError) {
+          throw new Error("This file is neither JSON nor a supported encrypted Silksong .dat save");
+        }
+      }
+    }
 
     function adminJsonKind(value) {
       if (value === null) return "null";
@@ -903,7 +919,7 @@
         unsupported.appendChild(title);
         var explanation = document.createElement("p");
         explanation.className = "admin-help";
-        explanation.textContent = "This save is a Unity-serialized binary file, not JSON. The sample backup contains user1.dat and shared.dat in this format. This page has no game runtime hook or decoder for those files, so changing guessed values could corrupt progress. The tools will appear for a JSON save; raw base64 editing remains available.";
+        explanation.textContent = "This file is not decoded JSON or a supported Silksong .dat save. Raw base64 editing remains available.";
         unsupported.appendChild(explanation);
         adminCheats.appendChild(unsupported);
         return;
@@ -938,7 +954,7 @@
         return section;
       }
 
-      var invGroup = group("Invincibility", "This only works if the save already contains an invincibility flag. Changes are saved and applied after the game reloads.");
+      var invGroup = group("Invincibility", "This changes the saved isInvincible flag. Changes are applied after the game reloads.");
       if (!invincibility.length) {
         var unavailable = document.createElement("button");
         unavailable.type = "button";
@@ -947,7 +963,7 @@
         invGroup.appendChild(unavailable);
         var explanation = document.createElement("p");
         explanation.className = "admin-help";
-        explanation.textContent = "This build has no runtime cheat hook, so a save-only invincibility toggle is unavailable here.";
+        explanation.textContent = "No invincibility flag was found in the decoded save.";
         invGroup.appendChild(explanation);
       } else {
         invincibility.forEach(function (item) {
@@ -971,7 +987,7 @@
         });
       }
 
-      var resourceGroup = group("Resources", "Quickly change recognized numeric resource values. Each change writes the save and reloads the game.");
+      var resourceGroup = group("Resources", "Quickly change recognized health, silk, and currency values. Changes save and reload the game.");
       if (!resources.length) {
         var noResources = document.createElement("p");
         noResources.className = "admin-help";
@@ -1048,7 +1064,15 @@
         adminMessage.textContent = "File mode must be a whole number.";
         return;
       }
-      var entry = { timestamp: new Date(), mode: mode, contents: new TextEncoder().encode(JSON.stringify(adminJsonData)) };
+      var contents;
+      try {
+        var json = JSON.stringify(adminJsonData);
+        contents = adminEncodedDat ? window.hksSaveCodec.encode(json) : new TextEncoder().encode(json);
+      } catch (error) {
+        adminShowError(error);
+        return;
+      }
+      var entry = { timestamp: new Date(), mode: mode, contents: contents };
       adminMessage.textContent = "Writing save file…";
       Promise.resolve(ready).then(function () {
         var update = {};
@@ -1059,13 +1083,23 @@
 
     function adminSelectView(view) {
       if (view === "raw" && !adminEditingRaw && adminHasJson) {
-        adminContents.value = toB64(new TextEncoder().encode(JSON.stringify(adminJsonData)));
+        try {
+          var json = JSON.stringify(adminJsonData);
+          adminContents.value = toB64(adminEncodedDat
+            ? window.hksSaveCodec.encode(json)
+            : new TextEncoder().encode(json));
+        } catch (error) {
+          adminMessage.textContent = "Could not encode the save: " + error.message;
+          return;
+        }
       } else if (view !== "raw" && adminEditingRaw && adminHasJson) {
         try {
-          adminJsonData = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fromB64(adminContents.value.trim())));
+          var parsed = adminParseSave(fromB64(adminContents.value.trim()));
+          adminJsonData = parsed.data;
+          adminEncodedDat = parsed.encodedDat;
           adminHasJson = true;
         } catch (error) {
-          adminMessage.textContent = "Fields view requires valid UTF-8 JSON. Correct it in Raw base64 or cancel.";
+          adminMessage.textContent = "Fields view needs valid JSON or a supported .dat save: " + error.message;
           return;
         }
         adminRenderJsonTree();
@@ -1085,6 +1119,7 @@
       adminSelectedKey = null;
       adminJsonData = null;
       adminHasJson = false;
+      adminEncodedDat = false;
       adminCode.value = "";
       adminGate.hidden = false;
       adminWorkspace.hidden = true;
@@ -1127,7 +1162,9 @@
             adminEditor.hidden = false;
             adminEditingRaw = false;
             try {
-              adminJsonData = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytesOf(entry.contents || new Uint8Array(0))));
+              var parsed = adminParseSave(bytesOf(entry.contents || new Uint8Array(0)));
+              adminJsonData = parsed.data;
+              adminEncodedDat = parsed.encodedDat;
               adminHasJson = true;
               adminFieldsTab.hidden = false;
               adminJsonTree.hidden = false;
@@ -1137,7 +1174,8 @@
             } catch (error) {
               adminJsonData = null;
               adminHasJson = false;
-              adminJsonTree.textContent = "This save file is not valid UTF-8 JSON. Use Raw base64 to edit it.";
+              adminEncodedDat = false;
+              adminJsonTree.textContent = "This file is neither JSON nor a supported encrypted Silksong .dat save.";
               adminJsonTree.hidden = true;
               adminFieldsTab.hidden = true;
               adminCheatsTab.hidden = false;
@@ -1246,11 +1284,15 @@
         return;
       }
       try {
-        contents = adminEditingRaw
-          ? fromB64(adminContents.value.trim())
-          : new TextEncoder().encode(JSON.stringify(adminJsonData));
+        if (adminEditingRaw) contents = fromB64(adminContents.value.trim());
+        else {
+          var json = JSON.stringify(adminJsonData);
+          contents = adminEncodedDat ? window.hksSaveCodec.encode(json) : new TextEncoder().encode(json);
+        }
       } catch (error) {
-        adminMessage.textContent = adminEditingRaw ? "Contents must be valid base64." : "Could not encode the JSON save data.";
+        adminMessage.textContent = adminEditingRaw
+          ? "Contents must be valid base64."
+          : "Could not encode the save data: " + error.message;
         return;
       }
       if (!confirm("Replace this save file's contents and reload the game?\n\n" + adminSelectedKey)) return;

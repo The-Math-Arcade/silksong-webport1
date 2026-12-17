@@ -29,7 +29,9 @@ Some minor rendering issues may still exist. If you find one, please [open an is
 
 On a game page, use **SAVE** to download a JSON backup of the current browser save. Use **IMPORT** to select one of these backups and replace the current saves; the game reloads to apply it. When logged in, importing also replaces the cloud save. Without login, it updates only this browser.
 
-Build_02 also has an access-code-gated **ADMIN** menu with a direct download option for original save files (including `.dat` files), save-backed cheat tools for recognized invincibility, resource, and progress fields in JSON saves, and a full JSON field editor. Current Unity-serialized binary save files remain available through the raw base64 editor but cannot be safely changed with these tools. Changes trigger a game reload, and cloud sync is attempted when logged in. These tools only affect fields already present in supported saves; they do not provide live runtime cheats. The code only gates the page UI and is not a security boundary. 
+Build_02 also has an access-code-gated **ADMIN** menu with a direct download option for original save files (including `.dat` files). Silksong `.dat` saves can be decrypted, edited with the cheat and JSON field tools, then re-encrypted for the game; other files remain available through the raw base64 editor. Changes trigger a game reload, and cloud sync is attempted when logged in. These are save-backed changes, not live runtime cheats. The code only gates the page UI and is not a security boundary.
+
+The `.dat` codec supports the Unity/C# serialized AES-encrypted format used by Silksong saves. The implementation uses [CryptoJS](https://github.com/brix/crypto-js) 4.2.0 (MIT; see [`vendor/crypto-js/LICENSE`](./vendor/crypto-js/LICENSE)); format research was cross-checked with [Silksaver](https://github.com/MartinShift/silksaver).
 
 ## 📝 Credits
 
