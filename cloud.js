@@ -587,7 +587,7 @@
       '<label>Access code<input class="admin-code" type="password" inputmode="numeric" autocomplete="off"></label>' +
       '<button class="admin-unlock" type="button">Unlock</button></div>' +
       '<p class="admin-message" role="status" aria-live="polite"></p>' +
-      '<div class="admin-workspace" hidden><p class="admin-help">Edit JSON save fields with controls, or use raw base64 for other file formats. Changes are written to this browser and the game reloads to apply them.</p>' +
+      '<div class="admin-workspace" hidden><p class="admin-help">This menu edits saves already loaded in this browser. Use IMPORT to load a backup first. Use Download .dat beside a save file to export its original bytes. JSON saves have cheat tools and field controls; other formats can be viewed as raw base64. Changes are written to this browser and the game reloads to apply them.</p>' +
       '<div class="admin-actions"><button class="admin-refresh" type="button">Refresh files</button>' +
       '<button class="admin-lock" type="button">Lock</button></div>' +
       '<div class="admin-files"></div>' +
@@ -895,6 +895,19 @@
 
     function adminRenderCheats() {
       adminCheats.textContent = "";
+      if (!adminHasJson) {
+        var unsupported = document.createElement("section");
+        unsupported.className = "admin-cheat-group";
+        var title = document.createElement("h3");
+        title.textContent = "Cheat tools unavailable for this file";
+        unsupported.appendChild(title);
+        var explanation = document.createElement("p");
+        explanation.className = "admin-help";
+        explanation.textContent = "This save is a Unity-serialized binary file, not JSON. The sample backup contains user1.dat and shared.dat in this format. This page has no game runtime hook or decoder for those files, so changing guessed values could corrupt progress. The tools will appear for a JSON save; raw base64 editing remains available.";
+        unsupported.appendChild(explanation);
+        adminCheats.appendChild(unsupported);
+        return;
+      }
       var invincibility = [], resources = [], progress = [], count = { value: 0 };
       adminWalkJson(adminJsonData, [], function (value, path) {
         if (!path.length) return;
@@ -1047,7 +1060,7 @@
     function adminSelectView(view) {
       if (view === "raw" && !adminEditingRaw && adminHasJson) {
         adminContents.value = toB64(new TextEncoder().encode(JSON.stringify(adminJsonData)));
-      } else if (view !== "raw" && adminEditingRaw) {
+      } else if (view !== "raw" && adminEditingRaw && adminHasJson) {
         try {
           adminJsonData = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(fromB64(adminContents.value.trim())));
           adminHasJson = true;
@@ -1127,15 +1140,33 @@
               adminJsonTree.textContent = "This save file is not valid UTF-8 JSON. Use Raw base64 to edit it.";
               adminJsonTree.hidden = true;
               adminFieldsTab.hidden = true;
-              adminCheatsTab.hidden = true;
-              adminSelectView("raw");
-              adminContents.focus();
+              adminCheatsTab.hidden = false;
+              adminRenderCheats();
+              adminSelectView("cheats");
             }
           });
           info.appendChild(name);
           info.appendChild(meta);
           row.appendChild(info);
           row.appendChild(edit);
+          if ((Number(entry.mode) & 0xF000) === 0x8000) {
+            var download = document.createElement("button");
+            var filename = key.slice(key.lastIndexOf("/") + 1).replace(/[^A-Za-z0-9._-]/g, "_") || "save.dat";
+            download.type = "button";
+            download.textContent = /\.dat$/i.test(filename) ? "Download .dat" : "Download";
+            download.title = "Download the original save file bytes";
+            download.addEventListener("click", function () {
+              var blob = new Blob([bytesOf(entry.contents || new Uint8Array(0))], { type: "application/octet-stream" });
+              var url = URL.createObjectURL(blob), link = document.createElement("a");
+              link.href = url;
+              link.download = filename;
+              document.body.appendChild(link);
+              link.click();
+              link.remove();
+              setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+            });
+            row.appendChild(download);
+          }
           var remove = document.createElement("button");
           remove.type = "button";
           remove.className = "admin-danger";
