@@ -25,6 +25,7 @@
 (function () {
   var DB = "/idbfs", STORE = "FILE_DATA", DB_VERSION = 21;
   var isBuild = !!document.getElementById("unity-canvas");
+  var isBuild02 = isBuild && location.pathname.replace(/\/+$/, "").split("/").pop() === "Build_02";
   var user = null, lastSig = null, pushing = false, again = false;
   // The cloud version this page last read or wrote: its blob sha ("none" = no cloud file yet; null =
   // unknown) and its files. seen: the timestamp of each file this page's own IndexedDB held at the last
@@ -495,7 +496,32 @@
     "#hks-login form button{text-align:center;border-radius:6px;background:rgba(255,255,255,.2)}" +
     "#hks-login form button:hover{background:rgba(255,255,255,.3)}" +
     "#hks-login .err{color:#f99}#hks-login .err:empty{display:none}" +
-    "#hks-login [hidden]{display:none!important}";
+    "#hks-login [hidden]{display:none!important}" +
+    (isBuild02 ?
+      "#hks-admin-overlay{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;padding:16px;" +
+      "box-sizing:border-box;background:rgba(0,0,0,.78);color:#eee;font:14px/1.45 -apple-system,system-ui,sans-serif}" +
+      "#hks-admin-overlay[hidden]{display:none!important}" +
+      "#hks-admin{box-sizing:border-box;width:min(620px,100%);max-height:min(85vh,760px);overflow:auto;padding:20px;" +
+      "border:1px solid rgba(255,255,255,.2);border-radius:12px;background:#171717;box-shadow:0 12px 50px #000}" +
+      "#hks-admin h2{margin:0;font-size:18px;font-weight:600}" +
+      "#hks-admin .admin-head,#hks-admin .admin-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}" +
+      "#hks-admin .admin-help,#hks-admin .admin-message{color:#aaa}" +
+      "#hks-admin .admin-message:empty{display:none}" +
+      "#hks-admin label{display:flex;flex-direction:column;gap:5px;margin:12px 0;color:#ccc}" +
+      "#hks-admin input,#hks-admin textarea{box-sizing:border-box;width:100%;padding:9px;border:1px solid #444;border-radius:6px;" +
+      "background:#101010;color:#eee;font:13px/1.4 ui-monospace,Menlo,monospace}" +
+      "#hks-admin textarea{min-height:180px;resize:vertical;overflow-wrap:anywhere}" +
+      "#hks-admin .admin-files{display:flex;flex-direction:column;gap:6px;margin:14px 0}" +
+      "#hks-admin .admin-file{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px;" +
+      "border:1px solid #333;border-radius:6px}" +
+      "#hks-admin .admin-file-name{min-width:0;overflow-wrap:anywhere;color:#ddd}" +
+      "#hks-admin .admin-file-meta{color:#999;font-size:12px}" +
+      "#hks-admin button{cursor:pointer;padding:8px 11px;border:0;border-radius:6px;background:#333;color:#eee;font:inherit}" +
+      "#hks-admin button:hover{background:#484848}" +
+      "#hks-admin .admin-file button{flex:none;padding:6px 9px}" +
+      "#hks-admin .admin-danger{color:#ffb0b0}" +
+      "@media(max-width:480px){#hks-admin{padding:14px}#hks-admin .admin-file{align-items:flex-start}}"
+      : "");
   document.head.appendChild(css);
 
   var box = document.createElement("div");
@@ -505,12 +531,14 @@
     '<div class="row"><span class="status glass" hidden></span>' +
     (isBuild ? '<button class="save glass" type="button" title="Download a save backup">SAVE</button>' +
       '<button class="import glass" type="button" title="Import and replace saves">IMPORT</button>' : '') +
+    (isBuild02 ? '<button class="admin glass" type="button" title="Open the save admin menu">ADMIN</button>' : '') +
     '<button class="login glass" type="button" hidden>LOGIN</button></div>' +
     '<form class="glass" hidden autocomplete="on">' +
     '<input name="username" placeholder="Username" autocomplete="username" required>' +
     '<input name="password" type="password" placeholder="Password" autocomplete="current-password" required>' +
     '<button type="submit">LOGIN</button><span class="err"></span></form>';
   var btn = box.querySelector(".login"), saveBtn = box.querySelector(".save"), importBtn = box.querySelector(".import");
+  var adminBtn = box.querySelector(".admin");
   var statusEl = box.querySelector(".status");
   var form = box.querySelector("form"), err = box.querySelector(".err");
   var fileInput = document.createElement("input");
@@ -518,6 +546,42 @@
   fileInput.accept = ".json,application/json";
   fileInput.hidden = true;
   if (isBuild) box.appendChild(fileInput);
+
+  var adminOverlay = null, adminMessage = null, adminFiles = null, adminEditor = null;
+  var adminCode = null, adminWorkspace = null, adminEditPath = null, adminContents = null, adminMode = null;
+  var adminUnlocked = false, adminSelectedKey = null;
+  if (isBuild02) {
+    adminOverlay = document.createElement("div");
+    adminOverlay.id = "hks-admin-overlay";
+    adminOverlay.hidden = true;
+    adminOverlay.innerHTML =
+      '<section id="hks-admin" role="dialog" aria-modal="true" aria-labelledby="hks-admin-title">' +
+      '<div class="admin-head"><h2 id="hks-admin-title">Save Admin</h2>' +
+      '<button class="admin-close" type="button" aria-label="Close save admin">Close</button></div>' +
+      '<div class="admin-gate"><p>Enter the access code to manage this Build_02 save data.</p>' +
+      '<label>Access code<input class="admin-code" type="password" inputmode="numeric" autocomplete="off"></label>' +
+      '<button class="admin-unlock" type="button">Unlock</button></div>' +
+      '<p class="admin-message" role="status" aria-live="polite"></p>' +
+      '<div class="admin-workspace" hidden><p class="admin-help">Save contents are shown as base64. Editing or deleting a file writes to this browser\'s save database and reloads the game to apply it.</p>' +
+      '<div class="admin-actions"><button class="admin-refresh" type="button">Refresh files</button>' +
+      '<button class="admin-lock" type="button">Lock</button></div>' +
+      '<div class="admin-files"></div>' +
+      '<div class="admin-editor" hidden><label>File path<input class="admin-path" type="text" readonly></label>' +
+      '<label>Contents (base64)<textarea class="admin-contents" spellcheck="false"></textarea></label>' +
+      '<label>File mode<input class="admin-mode" type="number" step="1"></label>' +
+      '<div class="admin-actions"><button class="admin-save" type="button">Save and reload</button>' +
+      '<button class="admin-cancel" type="button">Cancel edit</button></div></div>' +
+      '</div></section>';
+    box.appendChild(adminOverlay);
+    adminMessage = adminOverlay.querySelector(".admin-message");
+    adminFiles = adminOverlay.querySelector(".admin-files");
+    adminEditor = adminOverlay.querySelector(".admin-editor");
+    adminCode = adminOverlay.querySelector(".admin-code");
+    adminWorkspace = adminOverlay.querySelector(".admin-workspace");
+    adminEditPath = adminOverlay.querySelector(".admin-path");
+    adminContents = adminOverlay.querySelector(".admin-contents");
+    adminMode = adminOverlay.querySelector(".admin-mode");
+  }
 
   function status(text) { statusEl.textContent = text || ""; statusEl.hidden = !text; }
   function render() {
@@ -600,12 +664,167 @@
     });
   }
 
+  if (isBuild02) {
+    var adminGate = adminOverlay.querySelector(".admin-gate");
+    var adminClose = adminOverlay.querySelector(".admin-close");
+    var adminUnlock = adminOverlay.querySelector(".admin-unlock");
+    var adminRefresh = adminOverlay.querySelector(".admin-refresh");
+    var adminLockButton = adminOverlay.querySelector(".admin-lock");
+    var adminSave = adminOverlay.querySelector(".admin-save");
+    var adminCancel = adminOverlay.querySelector(".admin-cancel");
+
+    function adminLock() {
+      adminUnlocked = false;
+      adminSelectedKey = null;
+      adminCode.value = "";
+      adminGate.hidden = false;
+      adminWorkspace.hidden = true;
+      adminEditor.hidden = true;
+      adminMessage.textContent = "";
+    }
+
+    function adminLoadFiles() {
+      if (!adminUnlocked) return;
+      adminMessage.textContent = "Reading save files…";
+      adminFiles.textContent = "";
+      adminEditor.hidden = true;
+      Promise.resolve(ready).then(readLocal).then(function (all) {
+        var keys = Object.keys(all).filter(mine).sort();
+        adminFiles.textContent = "";
+        if (!keys.length) {
+          adminMessage.textContent = "No save files found for this build yet.";
+          return;
+        }
+        adminMessage.textContent = "";
+        keys.forEach(function (key) {
+          var entry = all[key], row = document.createElement("div");
+          var info = document.createElement("div"), name = document.createElement("div");
+          var meta = document.createElement("div"), edit = document.createElement("button");
+          var size = bytesOf(entry.contents || new Uint8Array(0)).byteLength;
+          row.className = "admin-file";
+          info.className = "admin-file-info";
+          name.className = "admin-file-name";
+          name.textContent = key.slice(HOME.length) || "/";
+          meta.className = "admin-file-meta";
+          meta.textContent = size + " bytes · mode " + Number(entry.mode || 0) +
+            " · " + new Date(time(entry.timestamp)).toLocaleString();
+          edit.type = "button";
+          edit.textContent = "Edit";
+          edit.addEventListener("click", function () {
+            adminSelectedKey = key;
+            adminEditPath.value = key;
+            adminContents.value = toB64(entry.contents || new Uint8Array(0));
+            adminMode.value = String(Number(entry.mode) || 0);
+            adminEditor.hidden = false;
+            adminContents.focus();
+          });
+          info.appendChild(name);
+          info.appendChild(meta);
+          row.appendChild(info);
+          row.appendChild(edit);
+          var remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "admin-danger";
+          remove.textContent = "Delete";
+          remove.addEventListener("click", function () {
+            if (!confirm("Delete this save file and reload the game?\n\n" + key)) return;
+            adminMessage.textContent = "Deleting save file…";
+            Promise.resolve(ready).then(function () { return deleteLocal([key]); })
+              .then(adminFinishChange, adminShowError);
+          });
+          row.appendChild(remove);
+          adminFiles.appendChild(row);
+        });
+      }).catch(adminShowError);
+    }
+
+    function adminShowError(error) {
+      adminMessage.textContent = "Save admin failed: " + error.message;
+      console.warn("[save admin]", error);
+    }
+
+    function adminFinishChange() {
+      adminMessage.textContent = "Save updated. Syncing when possible, then reloading…";
+      var flush = window.hksCloudFlush ? window.hksCloudFlush() : Promise.resolve();
+      Promise.resolve(flush).then(function () { location.reload(); }, adminShowError);
+    }
+
+    function adminUnlockNow() {
+      if (adminCode.value.trim() !== "26842") {
+        adminMessage.textContent = "Incorrect access code.";
+        adminCode.value = "";
+        adminCode.focus();
+        return;
+      }
+      adminUnlocked = true;
+      adminGate.hidden = true;
+      adminWorkspace.hidden = false;
+      adminLoadFiles();
+    }
+
+    adminBtn.addEventListener("click", function () {
+      adminLock();
+      adminOverlay.hidden = false;
+      adminCode.focus();
+    });
+    adminClose.addEventListener("click", function () {
+      adminOverlay.hidden = true;
+      adminLock();
+    });
+    adminOverlay.addEventListener("click", function (event) {
+      if (event.target === adminOverlay) {
+        adminOverlay.hidden = true;
+        adminLock();
+      }
+    });
+    adminUnlock.addEventListener("click", adminUnlockNow);
+    adminCode.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") adminUnlockNow();
+    });
+    adminRefresh.addEventListener("click", adminLoadFiles);
+    adminLockButton.addEventListener("click", adminLock);
+    adminCancel.addEventListener("click", function () {
+      adminSelectedKey = null;
+      adminEditor.hidden = true;
+    });
+    adminSave.addEventListener("click", function () {
+      if (!adminSelectedKey || !mine(adminSelectedKey)) {
+        adminMessage.textContent = "Select a save file from this build first.";
+        return;
+      }
+      var modeText = adminMode.value.trim(), mode = Number(modeText), contents;
+      if (!modeText || !Number.isSafeInteger(mode)) {
+        adminMessage.textContent = "File mode must be a whole number.";
+        return;
+      }
+      try { contents = fromB64(adminContents.value.trim()); }
+      catch (error) {
+        adminMessage.textContent = "Contents must be valid base64.";
+        return;
+      }
+      if (!confirm("Replace this save file's contents and reload the game?\n\n" + adminSelectedKey)) return;
+      var entry = { timestamp: new Date(), mode: mode, contents: contents };
+      adminMessage.textContent = "Writing save file…";
+      Promise.resolve(ready).then(function () {
+        var update = {};
+        update[adminSelectedKey] = entry;
+        return writeLocal(update);
+      }).then(adminFinishChange, adminShowError);
+    });
+  }
+
   // Unity listens for keys on window (capture phase) and calls preventDefault, which blocks typing in the
   // panel's inputs. This script runs before the Unity loader, so a capture listener on window added here
   // runs first and keeps key events aimed at the panel away from the game.
   ["keydown", "keyup", "keypress"].forEach(function (t) {
     window.addEventListener(t, function (e) {
-      if (e.target && e.target.nodeType === 1 && box.contains(e.target)) e.stopImmediatePropagation();
+      if (e.target && e.target.nodeType === 1 && box.contains(e.target)) {
+        if (t === "keydown" && e.key === "Escape" && isBuild02 && !adminOverlay.hidden) {
+          adminOverlay.hidden = true;
+          adminLock();
+        }
+        e.stopImmediatePropagation();
+      }
     }, true);
   });
 

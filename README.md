@@ -29,6 +29,8 @@ Some minor rendering issues may still exist. If you find one, please [open an is
 
 On a game page, use **SAVE** to download a JSON backup of the current browser save. Use **IMPORT** to select one of these backups and replace the current saves; the game reloads to apply it. When logged in, importing also replaces the cloud save. Without login, it updates only this browser.
 
+Build_02 also has an access-code-gated **ADMIN** menu for viewing, editing, and deleting individual save files in this browser. Edited or deleted files trigger a game reload; cloud sync is attempted when logged in. The code only gates the page UI and is not a security boundary.
+
 ## 📝 Credits
 
 If you host this build on any site other than **[manoob.top](https://manoob.top)**, please credit **Manoob**.
